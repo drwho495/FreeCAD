@@ -25,6 +25,7 @@
 #include "App/IndexedName.h"
 #include "App/MappedName.h"
 #include "TopoDS_Shape.hxx"
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -922,6 +923,20 @@ void TopoShape::mapSubElementForShape(const TopoShape& other, const char* op)
     }
 }
 
+// V2 links one source name into generated history. Alias insertion order
+// can change on recompute even when the set of names is unchanged.
+static Data::MappedName sourceName(
+    const std::vector<std::pair<Data::MappedName, Data::ElementIDRefs>>& names
+)
+{
+    if (names.empty()) {
+        return {};
+    }
+    return std::ranges::min_element(names, [](const auto& a, const auto& b) {
+        return a.first < b.first;
+    })->first;
+}
+
 void TopoShape::mapSubElement(
     const TopoShape& other,
     const char* op,
@@ -1059,7 +1074,7 @@ void TopoShape::mapSubElement(
             }
 
             if (nameMap) {
-                (*nameMap)[mappedShape] = {&other, otherElement, mappedNames.front().first};
+                (*nameMap)[mappedShape] = {&other, otherElement, sourceName(mappedNames)};
             }
         }
     }
@@ -2536,7 +2551,7 @@ TopoShape& TopoShape::makeShapeWithElementMap(
                         includedModifiedNameMap[modifiedShape] = {
                             &incomingShape,
                             incomingShapeElementIndexedName,
-                            incomingShapeElementMappedNames.front().first
+                            sourceName(incomingShapeElementMappedNames)
                         };
 
                         DelayedModifiedMapValue value;
@@ -2593,17 +2608,17 @@ TopoShape& TopoShape::makeShapeWithElementMap(
                             continue;
                         }
 
-                        const Data::MappedName& frontName = incomingShapeElementMappedNames.front().first;
+                        const auto projectedName = sourceName(incomingShapeElementMappedNames);
 
                         ensureElementMap()->setElementName(
                             element,
                             Data::MappedName::fromEncodedMappedSection(
                                 Data::MappedName::makeEncodedSection(
                                     {},
-                                    {frontName},
+                                    {projectedName},
                                     masterTag,
                                     op,
-                                    usedProjectedLinkedNames.count(frontName),
+                                    usedProjectedLinkedNames.count(projectedName),
                                     newInfo.shapetype[0],
                                     0,
                                     {Data::MAPPER_FLAG_PROJECTION}
@@ -2612,7 +2627,7 @@ TopoShape& TopoShape::makeShapeWithElementMap(
                             masterTag
                         );
 
-                        usedProjectedLinkedNames.insert(frontName);
+                        usedProjectedLinkedNames.insert(projectedName);
                     }
 
                     for (size_t generatedI = 0; generatedI < generatedShapes.size(); generatedI++) {
@@ -2722,10 +2737,10 @@ TopoShape& TopoShape::makeShapeWithElementMap(
                                                 };
 
                                                 if (ancestorIdxName) {
-                                                    Data::MappedName incomingAncestorMappedName
-                                                        = lowerIncomingShape->getMappedName(
-                                                            ancestorIdxName
-                                                        );
+                                                    auto names = lowerIncomingShape
+                                                        ->getElementMappedNames(ancestorIdxName);
+                                                    const auto incomingAncestorMappedName
+                                                        = sourceName(names);
 
                                                     if (incomingAncestorMappedName) {
                                                         connectedElementMap.addAdjacentName(
@@ -2817,7 +2832,7 @@ TopoShape& TopoShape::makeShapeWithElementMap(
 
             for (const NamingMapValue& generatedInfo : generatedShapeEntry.second) {
                 if (generatedInfo.incomingElementMappedNames.size()) {
-                    linkedNames.push_back(generatedInfo.incomingElementMappedNames.front().first);
+                    linkedNames.push_back(sourceName(generatedInfo.incomingElementMappedNames));
                 }
             }
 
@@ -2996,8 +3011,8 @@ TopoShape& TopoShape::makeShapeWithElementMap(
                             Data::IndexedName incomingShapeIndexedName
                                 = Data::IndexedName::fromConst(info->shapetype, otherI);
 
-                            Data::MappedName incomingShapeMapName = incomingShape.getMappedName(
-                                incomingShapeIndexedName
+                            Data::MappedName incomingShapeMapName = sourceName(
+                                incomingShape.getElementMappedNames(incomingShapeIndexedName)
                             );
 
                             if (incomingShapeMapName) {
@@ -3034,7 +3049,8 @@ TopoShape& TopoShape::makeShapeWithElementMap(
                             shapeName(upperMapTypeEntry->second).c_str(),
                             ancestorIndex
                         );
-                        Data::MappedName ancestorMappedName = getMappedName(ancestorIndexName);
+                        const auto ancestorMappedName
+                            = sourceName(getElementMappedNames(ancestorIndexName));
 
                         if (ancestorMappedName
                             && std::find(linkedUpperNames.begin(), linkedUpperNames.end(), ancestorMappedName)
@@ -3093,8 +3109,8 @@ TopoShape& TopoShape::makeShapeWithElementMap(
                             }
 
                             if (lowerSubshapeIndexName) {
-                                Data::MappedName lowerSubshapeName = getMappedName(
-                                    lowerSubshapeIndexName
+                                Data::MappedName lowerSubshapeName = sourceName(
+                                    getElementMappedNames(lowerSubshapeIndexName)
                                 );
 
                                 if (lowerSubshapeName

@@ -193,6 +193,28 @@ class TopoShapeTest(unittest.TestCase, TopoShapeAssertions):
         # Assert Shape
         self.assertBounds(compound2, App.BoundBox(0, 0, 0, 2, 2, 2))
 
+    def testV2SourceNameOrder(self):
+        """Changing the order of aliases must not rename generated elements."""
+        self.doc.HistoryAlgorithm = "V2"
+
+        def build(element, order):
+            face = element == "Face6"
+            shape = Part.makeBox(10, 10, 10) if face else Part.makePlane(10, 10)
+            names = [f"{n}:g{n};_;{n};SKT;0;{element[0]};0;SRC;_" for n in order]
+            shape.ElementMap = dict.fromkeys(names, element)
+            if face:
+                result = shape.cut(Part.makeCylinder(2, 12, App.Vector(5, 5, -1)))
+            else:
+                result = shape.extrude(App.Vector(0, 0, 5))
+            mapping = result.ElementMap
+            self.assertTrue(set(names).issubset(mapping))
+            self.assertTrue(any("^:g" in name for name in mapping))
+            return mapping
+
+        for element in ("Face6", "Edge1", "Vertex1"):
+            with self.subTest(element=element):
+                self.assertEqual(build(element, "123"), build(element, "321"))
+
     def testTopoShapeSetElementNameKeepsElementMap(self):
         """setElementName must add to the existing element map, not take it away"""
         # Arrange
